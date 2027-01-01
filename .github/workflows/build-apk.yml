@@ -1,4 +1,4 @@
-name: Build APK
+name: Build APK 纯64位
 
 on:
   workflow_dispatch:
@@ -20,10 +20,7 @@ jobs:
           mkdir -p src
           unzip -q source.zip -d src
 
-      # 关键修复：ZIP 里的文件时间戳是按打包机器本地时间存的，
-      # 云端 runner 用 UTC，解压后 CMakeLists.txt 被当成"未来文件"，
-      # 比新生成的 build.ninja 还新，Ninja 会无限重跑 CMake 直到
-      # "still dirty after 100 tries"。统一把所有源码时间改成当下即可。
+      # 修复 ZIP 时间戳导致的 build.ninja still dirty after 100 tries
       - name: Normalize source timestamps
         run: |
           date -u
@@ -46,24 +43,31 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Build release APK
+      # --split-per-abi 会给 Gradle 传 -Psplit-per-abi=true，
+      # 于是 build.gradle.kts 里那组 abiFilters(arm64-v8a+armeabi-v7a) 被跳过；
+      # 再用 --target-platform android-arm64 把引擎和 JNI 都锁到单一 ABI。
+      - name: Build arm64-v8a only APK
         working-directory: src
         run: |
           flutter --version
           flutter pub get
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/PerfMTK-Manager-zh-CN.apk"
+          flutter build apk --release --split-per-abi --target-platform android-arm64
+          APK="$(find build/app/outputs -type f -name '*arm64*release*.apk' | head -n1)"
+          test -n "$APK" || { echo "arm64 APK not found"; find build/app/outputs -type f -name '*.apk'; exit 1; }
+          echo "Found: $APK"
+          cp "$APK" "$GITHUB_WORKSPACE/PerfMTK-Manager-arm64-v8a.apk"
+          ls -lh "$GITHUB_WORKSPACE/PerfMTK-Manager-arm64-v8a.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PerfMTK-Manager-zh-APK
-          path: PerfMTK-Manager-zh-CN.apk
+          name: PerfMTK-Manager-arm64-v8a
+          path: PerfMTK-Manager-arm64-v8a.apk
 
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: zh-apk-${{ github.run_number }}
-          name: 简体中文版 APK（自动构建）
-          files: PerfMTK-Manager-zh-CN.apk
-          body: 酷安风简体中文版，由 GitHub Actions 自动编译生成。
+          tag_name: zh-apk-arm64-${{ github.run_number }}
+          name: 简体中文版 APK（仅 arm64-v8a）
+          files: PerfMTK-Manager-arm64-v8a.apk
+          body: 酷安风简体中文版，仅含 arm64-v8a 原生库，由 GitHub Actions 自动编译。
