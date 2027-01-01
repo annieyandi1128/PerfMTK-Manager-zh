@@ -16,8 +16,19 @@ jobs:
 
       - name: Unpack source
         run: |
+          rm -rf src build
           mkdir -p src
           unzip -q source.zip -d src
+
+      # 关键修复：ZIP 里的文件时间戳是按打包机器本地时间存的，
+      # 云端 runner 用 UTC，解压后 CMakeLists.txt 被当成"未来文件"，
+      # 比新生成的 build.ninja 还新，Ninja 会无限重跑 CMake 直到
+      # "still dirty after 100 tries"。统一把所有源码时间改成当下即可。
+      - name: Normalize source timestamps
+        run: |
+          date -u
+          find src -type f -exec touch {} +
+          rm -rf src/android/.cxx src/android/app/build src/build src/.dart_tool
 
       - uses: actions/setup-java@v4
         with:
